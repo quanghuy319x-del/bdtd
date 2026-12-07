@@ -22560,6 +22560,17 @@
       syncSwatches();
     }
 
+    // Outline colour for a label: white round dark/colored text, dark round
+    // light text. Used by both the live editor and the baked image so they match.
+    function outlineFor(color) {
+      return isLightColor(color) ? "rgba(0,0,0,0.75)" : "rgba(255,255,255,0.75)";
+    }
+    function styleOutline(el, color) {
+      el.style.webkitTextStroke = "0.06em " + outlineFor(color);
+      el.style.paintOrder = "stroke fill";
+      el.style.textShadow = "none";
+    }
+
     // Returns the text as the browser actually wrapped it: one string per
     // visual line. Walks every character with a Range and starts a new line
     // whenever its top edge drops below the previous character's.
@@ -22611,9 +22622,9 @@
         fontWeight: "700", lineHeight: "1.15", whiteSpace: "pre-wrap",
         overflowWrap: "anywhere", boxSizing: "content-box",
         padding: "4px 6px", minWidth: "16px", maxWidth: Math.max(40, iw - x - 12) + "px",
-        outline: "none", userSelect: "text",
-        textShadow: "0 1px 3px rgba(0,0,0,0.65), 0 0 8px rgba(0,0,0,0.35)"
+        outline: "none", userSelect: "text"
       });
+      styleOutline(el, currentColor);
       el.textContent = "Text";
       // Contenteditable's default Enter behavior inserts a wrapping <div>
       // or a <br> element rather than an actual newline character — so
@@ -22939,7 +22950,7 @@
       sw.addEventListener("click", (e) => {
         e.stopPropagation();
         currentColor = c;
-        if (activeBox) { activeBox.color = c; activeBox.el.style.color = c; }
+        if (activeBox) { activeBox.color = c; activeBox.el.style.color = c; styleOutline(activeBox.el, c); }
         syncSwatches();
       });
       toolbar.appendChild(sw);
@@ -23017,12 +23028,10 @@
         ctx.textBaseline = "top";
         ctx.lineJoin = "round";
         ctx.fillStyle = b.color;
-        // Outline every glyph so the label stays readable no matter what
-        // it's sitting on top of in the photo.
-        ctx.strokeStyle = isLightColor(b.color) ? "rgba(0,0,0,0.75)" : "rgba(255,255,255,0.75)";
-        ctx.lineWidth = Math.max(2, fontPx * 0.06);
-        // Use the lines exactly as laid out on screen (soft-wrapped lines
-        // included), not just the Enter-key line breaks.
+        // Same outline the editor shows (see outlineFor): painted first, then
+        // the fill on top, so only the outer half of the stroke is visible.
+        ctx.strokeStyle = outlineFor(b.color);
+        ctx.lineWidth = fontPx * 0.06;
         const lines = getVisualLines(b.el);
         const lineHeight = fontPx * 1.15;
         lines.forEach((line, i) => {
