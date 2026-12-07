@@ -22560,6 +22560,37 @@
       syncSwatches();
     }
 
+    // Returns the text as the browser actually wrapped it: one string per
+    // visual line. Walks every character with a Range and starts a new line
+    // whenever its top edge drops below the previous character's.
+    function getVisualLines(el) {
+      const lines = [];
+      let cur = "", lastTop = null;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let node;
+      while ((node = walker.nextNode())) {
+        const t = node.nodeValue;
+        for (let i = 0; i < t.length; i++) {
+          const ch = t[i];
+          if (ch === "\n") { lines.push(cur); cur = ""; lastTop = null; continue; }
+          range.setStart(node, i); range.setEnd(node, i + 1);
+          const r = range.getClientRects()[0];
+          if (r && r.height > 0) {
+            // Threshold is relative to the glyph height, so it also works
+            // while the overlay is zoomed.
+            if (lastTop !== null && r.top > lastTop + r.height * 0.5) {
+              lines.push(cur.replace(/\s+$/, "")); cur = "";
+            }
+            lastTop = r.top;
+          }
+          cur += ch;
+        }
+      }
+      lines.push(cur);
+      return lines;
+    }
+
     function makeBox(x, y) {
       // Wrapper is NOT contenteditable and holds the text plus the del/
       // resize controls as siblings — keeping them out of the editable
@@ -22578,7 +22609,8 @@
         color: currentColor, fontSize: currentSize + "px",
         fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif",
         fontWeight: "700", lineHeight: "1.15", whiteSpace: "pre-wrap",
-        padding: "4px 6px", minWidth: "16px", maxWidth: Math.max(40, iw - x) + "px",
+        overflowWrap: "anywhere", boxSizing: "content-box",
+        padding: "4px 6px", minWidth: "16px", maxWidth: Math.max(40, iw - x - 12) + "px",
         outline: "none", userSelect: "text",
         textShadow: "0 1px 3px rgba(0,0,0,0.65), 0 0 8px rgba(0,0,0,0.35)"
       });
@@ -22688,6 +22720,7 @@
             if (pendingResizeSize == null) return;
             box.size = pendingResizeSize;
             el.style.fontSize = box.size + "px";
+            el.style.maxWidth = Math.max(40, iw - box.x - 12) + "px";
             if (activeBox === box) { currentSize = box.size; }
           });
         }
@@ -22701,6 +22734,7 @@
         if (pendingResizeSize != null) {
           box.size = pendingResizeSize;
           el.style.fontSize = box.size + "px";
+          el.style.maxWidth = Math.max(40, iw - box.x - 12) + "px";
           if (activeBox === box) { currentSize = box.size; }
           pendingResizeSize = null;
         }
@@ -22987,7 +23021,9 @@
         // it's sitting on top of in the photo.
         ctx.strokeStyle = isLightColor(b.color) ? "rgba(0,0,0,0.75)" : "rgba(255,255,255,0.75)";
         ctx.lineWidth = Math.max(2, fontPx * 0.06);
-        const lines = b.el.textContent.split("\n");
+        // Use the lines exactly as laid out on screen (soft-wrapped lines
+        // included), not just the Enter-key line breaks.
+        const lines = getVisualLines(b.el);
         const lineHeight = fontPx * 1.15;
         lines.forEach((line, i) => {
           if (!line) return;
