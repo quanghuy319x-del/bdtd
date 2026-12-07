@@ -27526,28 +27526,62 @@
     const lines = NOTE_ALIGN_ROWS[kind].map(([a, b], i) => `<line x1="${a}" y1="${ys[i]}" x2="${b}" y2="${ys[i]}"/>`).join("");
     return `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">${lines}</svg>`;
   }
-  const noteAlignTrigger = $("#note-tool-align");
+  // Works with any index.html: if the old three separate buttons exist they are
+  // replaced by one dropdown button; if there is no button yet, one is added
+  // after the checklist button.
+  function noteEnsureAlignTrigger() {
+    let t = $("#note-tool-align");
+    const olds = ["left", "center", "right"].map(k => $("#note-tool-align-" + k)).filter(Boolean);
+    if (!t) {
+      t = document.createElement("button");
+      t.type = "button";
+      t.id = "note-tool-align";
+      t.className = "note-tool-btn note-tool-align";
+      t.setAttribute("aria-haspopup", "menu");
+      t.setAttribute("aria-expanded", "false");
+      t.setAttribute("aria-label", "Alignment");
+      t.title = "Align text and photos (Ctrl/⌘+Shift+L / E / R)";
+      if (olds.length) olds[0].parentNode.insertBefore(t, olds[0]);
+      else {
+        const anchor = $("#note-tool-check") || $("#note-tool-image");
+        if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(t, anchor.nextSibling);
+      }
+    }
+    olds.forEach(b => b.remove());
+    return t;
+  }
+  const noteAlignTrigger = noteEnsureAlignTrigger();
   const noteAlignPopover = document.createElement("div");
   noteAlignPopover.className = "note-align-popover hidden";
   noteAlignPopover.setAttribute("role", "menu");
   document.body.appendChild(noteAlignPopover);
   const NOTE_ALIGN_BTNS = {};
-  [["left", "Align left"], ["center", "Align center"], ["right", "Align right"]].forEach(([k, label]) => {
+  [["left", "Left"], ["center", "Center"], ["right", "Right"]].forEach(([k, label]) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "note-tool-btn note-tool-align";
-    b.title = label; b.setAttribute("aria-label", label); b.setAttribute("role", "menuitem");
-    b.innerHTML = noteAlignIcon(k);
+    b.title = "Align " + label.toLowerCase(); b.setAttribute("aria-label", "Align " + label.toLowerCase()); b.setAttribute("role", "menuitem");
+    b.innerHTML = noteAlignIcon(k) + `<span>${label}</span>`;
+    Object.assign(b.style, { width: "100%", justifyContent: "flex-start", gap: "8px", minWidth: "110px", textAlign: "left" });
     NOTE_ALIGN_BTNS[k] = b;
     noteAlignPopover.appendChild(b);
   });
+  // Vertical dropdown list (inline so it needs no stylesheet change).
+  Object.assign(noteAlignPopover.style, {
+    position: "fixed", display: "flex", flexDirection: "column", gap: "4px", padding: "5px",
+    borderRadius: "9px", background: "var(--paper-bg, #fff)", border: "1px solid var(--paper-border, #b7b7b7)",
+    boxShadow: "0 4px 14px rgba(0,0,0,.28)", zIndex: "3140000"
+  });
+  noteAlignPopover.style.display = "none";
   function noteCloseAlignPopover() {
+    noteAlignPopover.style.display = "none";
     noteAlignPopover.classList.add("hidden");
     if (noteAlignTrigger) noteAlignTrigger.setAttribute("aria-expanded", "false");
   }
   function noteToggleAlignPopover() {
     if (!noteAlignTrigger) return;
-    if (!noteAlignPopover.classList.contains("hidden")) { noteCloseAlignPopover(); return; }
+    if (noteAlignPopover.style.display !== "none") { noteCloseAlignPopover(); return; }
+    noteAlignPopover.style.display = "flex";
     noteAlignPopover.classList.remove("hidden");
     noteAlignTrigger.setAttribute("aria-expanded", "true");
     const r = noteAlignTrigger.getBoundingClientRect();
@@ -27564,12 +27598,12 @@
   }
   noteAlignPopover.addEventListener("mousedown", (e) => e.preventDefault());
   document.addEventListener("pointerdown", (e) => {
-    if (noteAlignPopover.classList.contains("hidden")) return;
+    if (noteAlignPopover.style.display === "none") return;
     if (noteAlignPopover.contains(e.target) || (noteAlignTrigger && noteAlignTrigger.contains(e.target))) return;
     noteCloseAlignPopover();
   }, true);
   window.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !noteAlignPopover.classList.contains("hidden")) {
+    if (e.key === "Escape" && noteAlignPopover.style.display !== "none") {
       e.stopPropagation(); noteCloseAlignPopover();
     }
   }, true);
