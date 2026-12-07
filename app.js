@@ -21540,6 +21540,7 @@
   let cropCleanup = null;
   let addingText = false;
   let textCleanup = null;
+  let textApply = null;
   let rearmTextPlacement = null;
   // Set while the "add text" overlay is open, to a function that drops a
   // new symbol label onto the photo (see photoModalSymbol below) without
@@ -22104,7 +22105,10 @@
     }
   });
   photoModal.addEventListener("click", (e) => {
-    if (e.target !== photoModal || cropping || addingText) return;
+    if (e.target !== photoModal || cropping) return;
+    // Clicking outside the photo while labelling bakes the text in and
+    // leaves text mode, same as pressing "Apply text".
+    if (addingText) { if (textApply) textApply(); return; }
     closePhotoModal();
   });
   document.addEventListener("keydown", (e) => {
@@ -23004,6 +23008,7 @@
       photoModalText.classList.remove("bl-text-armed");
       addingText = false;
       textCleanup = null;
+      textApply = null;
       rearmTextPlacement = null;
       addSymbolToActiveSession = null;
       renderPhotoModal();
@@ -23011,8 +23016,8 @@
     textCleanup = cleanup;
     cancelBtn.addEventListener("click", (e) => { e.stopPropagation(); cleanup(); });
 
-    applyBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
+    // Shared by the Apply button and by clicking outside the photo.
+    const applyText = () => {
       const withText = boxes.filter(b => b.el.textContent.trim().length > 0);
       if (!withText.length) { cleanup(); return; }
 
@@ -23096,7 +23101,9 @@
         }
       }
       cleanup();
-    });
+    };
+    textApply = applyText;
+    applyBtn.addEventListener("click", (e) => { e.stopPropagation(); applyText(); });
   }
 
 
