@@ -12410,3 +12410,13 @@ body.signed-out #mindmap-list{display:none!important}
     transform:none!important;
   }
 }
+
+/* Note editor paragraph-alignment buttons (left / center / right). */
+.note-tool-align{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding-left:8px;
+  padding-right:8px;
+}
+.note-tool-align svg{ display:block; pointer-events:none; }

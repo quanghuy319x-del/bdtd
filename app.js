@@ -27510,6 +27510,83 @@
   noteRedoBtn.addEventListener("mousedown", (e) => e.preventDefault());
   noteRedoBtn.addEventListener("click", () => noteRedo());
 
+  // ---- Paragraph alignment (left / center / right), like Word / Docs ----
+  // Applies to the selected lines (or the line the caret is in). Text lines
+  // get text-align; inline photos are block elements, so they are aligned
+  // with auto margins according to the alignment of the line they sit in.
+  const NOTE_ALIGN_BTNS = {
+    left: $("#note-tool-align-left"),
+    center: $("#note-tool-align-center"),
+    right: $("#note-tool-align-right")
+  };
+  function noteLineBlockOf(node) {
+    let n = node && node.nodeType === 3 ? node.parentNode : node;
+    while (n && n.parentNode !== noteTextarea) {
+      if (n === noteTextarea) return null;
+      n = n.parentNode;
+    }
+    return n || null;
+  }
+  function noteAlignOfBlock(block) {
+    const a = block ? getComputedStyle(block).textAlign : "left";
+    return a === "center" ? "center" : (a === "right" || a === "end") ? "right" : "left";
+  }
+  function noteSyncAlignButtons() {
+    const sel = window.getSelection();
+    const inside = sel && sel.rangeCount && sel.anchorNode && noteTextarea.contains(sel.anchorNode);
+    const cur = inside ? noteAlignOfBlock(noteLineBlockOf(sel.anchorNode)) : null;
+    Object.keys(NOTE_ALIGN_BTNS).forEach(k => {
+      const b = NOTE_ALIGN_BTNS[k];
+      if (!b) return;
+      const on = cur === k;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+  function noteApplyAlign(kind) {
+    if (!noteTextarea.isContentEditable) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !noteTextarea.contains(sel.anchorNode)) {
+      noteTextarea.focus();
+      if (!sel.rangeCount || !noteTextarea.contains(sel.anchorNode)) return;
+    }
+    notePushUndo();
+    try { document.execCommand("styleWithCSS", false, true); } catch (e) {}
+    document.execCommand(kind === "center" ? "justifyCenter" : kind === "right" ? "justifyRight" : "justifyLeft");
+    // Photos: align them to match the line they are in.
+    const range = sel.rangeCount ? sel.getRangeAt(0) : null;
+    if (range) {
+      noteTextarea.querySelectorAll("img").forEach(img => {
+        const par = img.parentElement;
+        const hit = range.intersectsNode(img) || (par && par !== noteTextarea && range.intersectsNode(par));
+        if (!hit) return;
+        const a = noteAlignOfBlock(noteLineBlockOf(img));
+        if (a === "center") { img.style.marginLeft = "auto"; img.style.marginRight = "auto"; }
+        else if (a === "right") { img.style.marginLeft = "auto"; img.style.marginRight = "0"; }
+        else { img.style.marginLeft = ""; img.style.marginRight = ""; if (!img.getAttribute("style")) img.removeAttribute("style"); }
+      });
+    }
+    noteSyncAlignButtons();
+    scheduleNoteAutosave();
+  }
+  Object.keys(NOTE_ALIGN_BTNS).forEach(k => {
+    const b = NOTE_ALIGN_BTNS[k];
+    if (!b) return;
+    b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
+    b.addEventListener("click", () => noteApplyAlign(k));
+  });
+  noteTextarea.addEventListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
+    const k = e.code === "KeyL" ? "left" : e.code === "KeyE" ? "center" : e.code === "KeyR" ? "right" : null;
+    if (!k) return;
+    e.preventDefault();
+    noteApplyAlign(k);
+  });
+  document.addEventListener("selectionchange", () => {
+    if (noteModal.classList.contains("hidden")) return;
+    noteSyncAlignButtons();
+  });
+
   $("#note-tool-ol").addEventListener("mousedown", (e) => {
     e.preventDefault();
     noteToggleOrderedList();
