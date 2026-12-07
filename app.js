@@ -27514,11 +27514,65 @@
   // Applies to the selected lines (or the line the caret is in). Text lines
   // get text-align; inline photos are block elements, so they are aligned
   // with auto margins according to the alignment of the line they sit in.
-  const NOTE_ALIGN_BTNS = {
-    left: $("#note-tool-align-left"),
-    center: $("#note-tool-align-center"),
-    right: $("#note-tool-align-right")
+  // One toolbar button (showing the current alignment) that opens a small
+  // popover holding the three choices.
+  const NOTE_ALIGN_ROWS = {
+    left: [[2, 14], [2, 10], [2, 14], [2, 8]],
+    center: [[2, 14], [4, 12], [2, 14], [5, 11]],
+    right: [[2, 14], [6, 14], [2, 14], [8, 14]]
   };
+  function noteAlignIcon(kind) {
+    const ys = [3.5, 6.5, 9.5, 12.5];
+    const lines = NOTE_ALIGN_ROWS[kind].map(([a, b], i) => `<line x1="${a}" y1="${ys[i]}" x2="${b}" y2="${ys[i]}"/>`).join("");
+    return `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">${lines}</svg>`;
+  }
+  const noteAlignTrigger = $("#note-tool-align");
+  const noteAlignPopover = document.createElement("div");
+  noteAlignPopover.className = "note-align-popover hidden";
+  noteAlignPopover.setAttribute("role", "menu");
+  document.body.appendChild(noteAlignPopover);
+  const NOTE_ALIGN_BTNS = {};
+  [["left", "Align left"], ["center", "Align center"], ["right", "Align right"]].forEach(([k, label]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "note-tool-btn note-tool-align";
+    b.title = label; b.setAttribute("aria-label", label); b.setAttribute("role", "menuitem");
+    b.innerHTML = noteAlignIcon(k);
+    NOTE_ALIGN_BTNS[k] = b;
+    noteAlignPopover.appendChild(b);
+  });
+  function noteCloseAlignPopover() {
+    noteAlignPopover.classList.add("hidden");
+    if (noteAlignTrigger) noteAlignTrigger.setAttribute("aria-expanded", "false");
+  }
+  function noteToggleAlignPopover() {
+    if (!noteAlignTrigger) return;
+    if (!noteAlignPopover.classList.contains("hidden")) { noteCloseAlignPopover(); return; }
+    noteAlignPopover.classList.remove("hidden");
+    noteAlignTrigger.setAttribute("aria-expanded", "true");
+    const r = noteAlignTrigger.getBoundingClientRect();
+    const pw = noteAlignPopover.offsetWidth, ph = noteAlignPopover.offsetHeight;
+    let top = r.top - ph - 6;               // toolbar sits at the bottom: open upward
+    if (top < 8) top = r.bottom + 6;
+    noteAlignPopover.style.top = top + "px";
+    noteAlignPopover.style.left = clamp(r.left + r.width / 2 - pw / 2, 8, Math.max(8, window.innerWidth - pw - 8)) + "px";
+  }
+  if (noteAlignTrigger) {
+    noteAlignTrigger.innerHTML = noteAlignIcon("left");
+    noteAlignTrigger.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
+    noteAlignTrigger.addEventListener("click", noteToggleAlignPopover);
+  }
+  noteAlignPopover.addEventListener("mousedown", (e) => e.preventDefault());
+  document.addEventListener("pointerdown", (e) => {
+    if (noteAlignPopover.classList.contains("hidden")) return;
+    if (noteAlignPopover.contains(e.target) || (noteAlignTrigger && noteAlignTrigger.contains(e.target))) return;
+    noteCloseAlignPopover();
+  }, true);
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !noteAlignPopover.classList.contains("hidden")) {
+      e.stopPropagation(); noteCloseAlignPopover();
+    }
+  }, true);
   function noteLineBlockOf(node) {
     let n = node && node.nodeType === 3 ? node.parentNode : node;
     while (n && n.parentNode !== noteTextarea) {
@@ -27542,30 +27596,45 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-pressed", on ? "true" : "false");
     });
+    if (noteAlignTrigger && cur && noteAlignTrigger.dataset.align !== cur) {
+      noteAlignTrigger.dataset.align = cur;
+      noteAlignTrigger.innerHTML = noteAlignIcon(cur);
+    }
   }
   function noteApplyAlign(kind) {
     if (!noteTextarea.isContentEditable) return;
     const sel = window.getSelection();
-    if (!sel || !sel.rangeCount || !noteTextarea.contains(sel.anchorNode)) {
+    let range = null;
+    if (sel && sel.rangeCount && noteTextarea.contains(sel.anchorNode)) {
+      range = sel.getRangeAt(0).cloneRange();
+    } else if (noteLastSelRange && noteTextarea.contains(noteLastSelRange.commonAncestorContainer)) {
+      range = noteLastSelRange.cloneRange();
       noteTextarea.focus();
-      if (!sel.rangeCount || !noteTextarea.contains(sel.anchorNode)) return;
+      sel.removeAllRanges();
+      sel.addRange(range);
     }
+    if (!range) return;
     notePushUndo();
     try { document.execCommand("styleWithCSS", false, true); } catch (e) {}
     document.execCommand(kind === "center" ? "justifyCenter" : kind === "right" ? "justifyRight" : "justifyLeft");
-    // Photos: align them to match the line they are in.
-    const range = sel.rangeCount ? sel.getRangeAt(0) : null;
-    if (range) {
-      noteTextarea.querySelectorAll("img").forEach(img => {
-        const par = img.parentElement;
-        const hit = range.intersectsNode(img) || (par && par !== noteTextarea && range.intersectsNode(par));
-        if (!hit) return;
-        const a = noteAlignOfBlock(noteLineBlockOf(img));
-        if (a === "center") { img.style.marginLeft = "auto"; img.style.marginRight = "auto"; }
-        else if (a === "right") { img.style.marginLeft = "auto"; img.style.marginRight = "0"; }
-        else { img.style.marginLeft = ""; img.style.marginRight = ""; if (!img.getAttribute("style")) img.removeAttribute("style"); }
-      });
-    }
+    // Photos in the selection (or on the caret's line): tag each with its
+    // alignment. A stylesheet rule (!important) turns the tag into auto
+    // margins, so it can't be lost to other margin rules.
+    noteTextarea.querySelectorAll("img").forEach(img => {
+      const par = img.parentElement;
+      const hit = range.intersectsNode(img) || (par && par !== noteTextarea && range.intersectsNode(par));
+      if (!hit) return;
+      const blk = noteLineBlockOf(img);
+      if (blk && blk !== img && blk !== noteTextarea) {
+        blk.style.textAlign = kind === "left" ? "" : kind;
+        if (!blk.getAttribute("style")) blk.removeAttribute("style");
+      }
+      if (kind === "left") img.removeAttribute("data-img-align");
+      else img.setAttribute("data-img-align", kind);
+      // Inline margins as well, for older renderers / exports.
+      img.style.marginLeft = kind === "left" ? "" : "auto";
+      img.style.marginRight = kind === "center" ? "auto" : kind === "right" ? "0" : "";
+    });
     noteSyncAlignButtons();
     scheduleNoteAutosave();
   }
@@ -27573,7 +27642,7 @@
     const b = NOTE_ALIGN_BTNS[k];
     if (!b) return;
     b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the selection
-    b.addEventListener("click", () => noteApplyAlign(k));
+    b.addEventListener("click", () => { noteApplyAlign(k); noteCloseAlignPopover(); });
   });
   noteTextarea.addEventListener("keydown", (e) => {
     if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
@@ -27582,8 +27651,15 @@
     e.preventDefault();
     noteApplyAlign(k);
   });
+  // Remember the last selection made inside the note, so a toolbar click that
+  // moves focus can't make the alignment lose what was selected.
+  let noteLastSelRange = null;
   document.addEventListener("selectionchange", () => {
     if (noteModal.classList.contains("hidden")) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && sel.anchorNode && noteTextarea.contains(sel.anchorNode)) {
+      noteLastSelRange = sel.getRangeAt(0).cloneRange();
+    }
     noteSyncAlignButtons();
   });
 

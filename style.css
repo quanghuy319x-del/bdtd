@@ -12420,3 +12420,29 @@ body.signed-out #mindmap-list{display:none!important}
   padding-right:8px;
 }
 .note-tool-align svg{ display:block; pointer-events:none; }
+
+/* Popover with the three alignment choices, opened from one toolbar button. */
+.note-align-popover{
+  position:fixed;
+  display:flex;
+  gap:4px;
+  padding:5px;
+  border-radius:9px;
+  background:var(--paper-bg,#fff);
+  border:1px solid var(--paper-border,#b7b7b7);
+  box-shadow:0 4px 14px rgba(0,0,0,.28);
+  z-index:3140000;
+}
+.note-align-popover.hidden{ display:none; }
+
+/* Photo alignment inside notes (set by the alignment button). */
+.note-textarea img[data-img-align="center"]{
+  display:block;
+  margin-left:auto !important;
+  margin-right:auto !important;
+}
+.note-textarea img[data-img-align="right"]{
+  display:block;
+  margin-left:auto !important;
+  margin-right:0 !important;
+}
