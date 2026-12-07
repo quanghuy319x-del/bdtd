@@ -22429,6 +22429,49 @@
     return (0.299 * r + 0.587 * g + 0.114 * b) > 150;
   }
 
+  // Outline colour for a label: white round dark/colored text, dark round
+  // light text. Used by both the live editor and the baked image so they match.
+  function outlineFor(color) {
+    return isLightColor(color) ? "rgba(0,0,0,0.75)" : "rgba(255,255,255,0.75)";
+  }
+  function styleOutline(el, color) {
+    el.style.webkitTextStroke = "0.06em " + outlineFor(color);
+    el.style.paintOrder = "stroke fill";
+    el.style.textShadow = "none";
+  }
+
+  // Returns the text as the browser actually wrapped it: one string per
+  // visual line. Walks every character with a Range and starts a new line
+  // whenever its top edge drops below the previous character's.
+  function getVisualLines(el) {
+    const lines = [];
+    let cur = "", lastTop = null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let node;
+    while ((node = walker.nextNode())) {
+      const t = node.nodeValue;
+      for (let i = 0; i < t.length; i++) {
+        const ch = t[i];
+        if (ch === "\n") { lines.push(cur); cur = ""; lastTop = null; continue; }
+        range.setStart(node, i); range.setEnd(node, i + 1);
+        const r = range.getClientRects()[0];
+        if (r && r.height > 0) {
+          // Threshold is relative to the glyph height, so it also works
+          // while the overlay is zoomed.
+          if (lastTop !== null && r.top > lastTop + r.height * 0.5) {
+            lines.push(cur.replace(/\s+$/, "")); cur = "";
+          }
+          lastTop = r.top;
+        }
+        cur += ch;
+      }
+    }
+    lines.push(cur);
+    return lines;
+  }
+
+
   function startAddText(initialSymbol) {
     if (addingText || cropping || !photoModalState) return;
     // Deliberately does NOT reset the zoom (crop still does): zooming in
@@ -22562,48 +22605,6 @@
       currentColor = box.color;
       currentSize = box.size;
       syncSwatches();
-    }
-
-    // Outline colour for a label: white round dark/colored text, dark round
-    // light text. Used by both the live editor and the baked image so they match.
-    function outlineFor(color) {
-      return isLightColor(color) ? "rgba(0,0,0,0.75)" : "rgba(255,255,255,0.75)";
-    }
-    function styleOutline(el, color) {
-      el.style.webkitTextStroke = "0.06em " + outlineFor(color);
-      el.style.paintOrder = "stroke fill";
-      el.style.textShadow = "none";
-    }
-
-    // Returns the text as the browser actually wrapped it: one string per
-    // visual line. Walks every character with a Range and starts a new line
-    // whenever its top edge drops below the previous character's.
-    function getVisualLines(el) {
-      const lines = [];
-      let cur = "", lastTop = null;
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      let node;
-      while ((node = walker.nextNode())) {
-        const t = node.nodeValue;
-        for (let i = 0; i < t.length; i++) {
-          const ch = t[i];
-          if (ch === "\n") { lines.push(cur); cur = ""; lastTop = null; continue; }
-          range.setStart(node, i); range.setEnd(node, i + 1);
-          const r = range.getClientRects()[0];
-          if (r && r.height > 0) {
-            // Threshold is relative to the glyph height, so it also works
-            // while the overlay is zoomed.
-            if (lastTop !== null && r.top > lastTop + r.height * 0.5) {
-              lines.push(cur.replace(/\s+$/, "")); cur = "";
-            }
-            lastTop = r.top;
-          }
-          cur += ch;
-        }
-      }
-      lines.push(cur);
-      return lines;
     }
 
     function makeBox(x, y) {
@@ -26993,6 +26994,15 @@
   noteImageGrowBtn.textContent = "+";
   document.body.appendChild(noteImageGrowBtn);
 
+  const noteImageTextBtn = document.createElement("button");
+  noteImageTextBtn.type = "button";
+  noteImageTextBtn.className = "note-img-shrink-btn note-img-text-btn hidden";
+  noteImageTextBtn.title = "Add text to this photo";
+  noteImageTextBtn.setAttribute("aria-label", "Add text to this photo");
+  noteImageTextBtn.textContent = "Aa";
+  noteImageTextBtn.style.fontSize = "13px";
+  document.body.appendChild(noteImageTextBtn);
+
   let noteImageShrinkTarget = null;
   // Which editor the hovered photo belongs to — the note editor by default,
   // or the Brainstorm scratchpad (see the brainstormTextarea listeners
@@ -27007,18 +27017,24 @@
     const rect = img.getBoundingClientRect();
     // Keep the pair on-screen even beside the note's right/upper edge.
     const size = 28, gap = 3, margin = 8;
-    const left = Math.max(margin, Math.min(window.innerWidth - (size * 2 + gap) - margin, rect.right - (size * 2 + gap) - 3));
+    const count = noteImageTextBtn.classList.contains("hidden") ? 2 : 3;
+    const rowW = size * count + gap * (count - 1);
+    const left = Math.max(margin, Math.min(window.innerWidth - rowW - margin, rect.right - rowW - 3));
     const top = Math.max(margin, Math.min(window.innerHeight - size - margin, rect.top + 4));
     noteImageShrinkBtn.style.left = `${left}px`;
     noteImageShrinkBtn.style.top = `${top}px`;
     noteImageGrowBtn.style.left = `${left + size + gap}px`;
     noteImageGrowBtn.style.top = `${top}px`;
+    noteImageTextBtn.style.left = `${left + (size + gap) * 2}px`;
+    noteImageTextBtn.style.top = `${top}px`;
   }
   function showNoteImageShrinkBtn(img, host) {
     clearTimeout(noteImageHideTimer);
     noteImageHideTimer = null;
     noteImageShrinkTarget = img;
     noteImageShrinkHost = host || NOTE_IMG_HOST_NOTE;
+    // "Aa" (add text) is only for note photos, not the Brainstorm scratchpad.
+    noteImageTextBtn.classList.toggle("hidden", noteImageShrinkHost !== NOTE_IMG_HOST_NOTE || !!noteInlineTextCleanup);
     positionNoteImageShrinkBtn(img);
     noteImageShrinkBtn.classList.remove("hidden");
     noteImageGrowBtn.classList.remove("hidden");
@@ -27029,6 +27045,7 @@
     noteImageShrinkTarget = null;
     noteImageShrinkBtn.classList.add("hidden");
     noteImageGrowBtn.classList.add("hidden");
+    noteImageTextBtn.classList.add("hidden");
   }
   // Allow moving the mouse from an image to either button, including
   // across the small gap between minus and plus, without losing them.
@@ -27038,12 +27055,13 @@
   }
   noteImageShrinkBtn.addEventListener("mouseenter", () => clearTimeout(noteImageHideTimer));
   noteImageGrowBtn.addEventListener("mouseenter", () => clearTimeout(noteImageHideTimer));
+  noteImageTextBtn.addEventListener("mouseenter", () => clearTimeout(noteImageHideTimer));
   noteTextarea.addEventListener("mouseover", (e) => {
     if (e.target && e.target.tagName === "IMG") showNoteImageShrinkBtn(e.target, NOTE_IMG_HOST_NOTE);
   });
   noteTextarea.addEventListener("mouseout", (e) => {
     if (e.target && e.target.tagName === "IMG" &&
-        !noteImageShrinkBtn.contains(e.relatedTarget) && !noteImageGrowBtn.contains(e.relatedTarget)) {
+        !noteImageShrinkBtn.contains(e.relatedTarget) && !noteImageGrowBtn.contains(e.relatedTarget) && !noteImageTextBtn.contains(e.relatedTarget)) {
       scheduleHideNoteImageShrinkBtn();
     }
   });
@@ -27057,6 +27075,8 @@
   // same pattern as the symbol/color popovers.
   noteImageShrinkBtn.addEventListener("mousedown", (e) => e.preventDefault());
   noteImageGrowBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  noteImageTextBtn.addEventListener("mousedown", (e) => e.preventDefault());
+  noteImageTextBtn.addEventListener("mouseleave", scheduleHideNoteImageShrinkBtn);
   noteImageShrinkBtn.addEventListener("mouseleave", scheduleHideNoteImageShrinkBtn);
   noteImageGrowBtn.addEventListener("mouseleave", scheduleHideNoteImageShrinkBtn);
   const NOTE_IMG_MIN_WIDTH = 80;
@@ -27086,6 +27106,342 @@
     positionNoteImageShrinkBtn(img);
     noteImageShrinkHost.save();
   });
+
+  // ---- Add text directly on a photo inside the note editor ----
+  // The "Aa" button next to −/+ opens a text overlay right on top of the
+  // inline photo (no full-screen viewer). Labels are dragged/resized/colored
+  // the same way as in the viewer, and Apply bakes them into the photo.
+  const NOTE_INLINE_TEXT_COLORS = ["#e0433a", "#ffffff", "#2b2a25", "#f5b301", "#4a9e4a", "#4a72d6"];
+  let noteInlineTextCleanup = null;
+  noteImageTextBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    const img = noteImageShrinkTarget;
+    if (img && noteImageShrinkHost === NOTE_IMG_HOST_NOTE) noteStartInlineText(img);
+  });
+
+  function noteStartInlineText(img) {
+    if (noteInlineTextCleanup || !img || !img.isConnected || !img.naturalWidth) return;
+    hideNoteImageShrinkBtn();
+    let rect = img.getBoundingClientRect();
+    let iw = rect.width, ih = rect.height;
+    const Z = 3140001;
+
+    const overlay = document.createElement("div");
+    Object.assign(overlay.style, {
+      position: "fixed", left: rect.left + "px", top: rect.top + "px",
+      width: iw + "px", height: ih + "px", overflow: "hidden", zIndex: String(Z),
+      cursor: "text", touchAction: "none",
+      boxShadow: "inset 0 0 0 2px #5c8ef2"
+    });
+    document.body.appendChild(overlay);
+
+    const boxes = [];
+    let activeBox = null;
+    let color = NOTE_INLINE_TEXT_COLORS[0];
+    let size = clamp(Math.round(iw * 0.06), 14, 64);
+    const swatches = [];
+    function syncSwatches() {
+      swatches.forEach((sw, i) => {
+        sw.style.border = NOTE_INLINE_TEXT_COLORS[i] === color ? "2px solid #5c8ef2" : "1.5px solid rgba(128,128,128,0.6)";
+      });
+    }
+    function selectBox(box) {
+      boxes.forEach(b => {
+        b.wrap.style.outline = "none";
+        b.del.style.display = b.resize.style.display = b.grab.style.display = "none";
+      });
+      activeBox = box;
+      if (!box) return;
+      box.wrap.style.outline = "1.5px dashed #5c8ef2";
+      box.wrap.style.outlineOffset = "3px";
+      box.del.style.display = "flex"; box.resize.style.display = "block"; box.grab.style.display = "flex";
+      color = box.color; size = box.size;
+      syncSwatches();
+    }
+    function handle(css) {
+      const d = document.createElement("div");
+      Object.assign(d.style, {
+        position: "absolute", width: "18px", height: "18px", borderRadius: "50%",
+        background: "rgba(8,9,13,0.85)", border: "1.5px solid rgba(255,255,255,0.6)",
+        color: "#fff", fontSize: "10px", lineHeight: "1", display: "none",
+        alignItems: "center", justifyContent: "center", touchAction: "none", userSelect: "none"
+      }, css);
+      return d;
+    }
+    function beginDrag(box, startX, startY) {
+      const bx = box.x, by = box.y;
+      const move = (ev) => {
+        box.x = clamp(bx + ev.clientX - startX, 0, Math.max(0, iw - box.wrap.offsetWidth));
+        box.y = clamp(by + ev.clientY - startY, 0, Math.max(0, ih - box.wrap.offsetHeight));
+        box.wrap.style.left = box.x + "px";
+        box.wrap.style.top = box.y + "px";
+      };
+      const up = () => {
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+      };
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      return move;
+    }
+    function makeBox(x, y, text) {
+      const wrap = document.createElement("div");
+      Object.assign(wrap.style, { position: "absolute", left: x + "px", top: y + "px", cursor: "move", touchAction: "none" });
+      const el = document.createElement("div");
+      el.contentEditable = "true";
+      el.spellcheck = false;
+      Object.assign(el.style, {
+        color, fontSize: size + "px",
+        fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif",
+        fontWeight: "700", lineHeight: "1.15", whiteSpace: "pre-wrap",
+        overflowWrap: "anywhere", boxSizing: "content-box",
+        padding: "4px 6px", minWidth: "16px", maxWidth: Math.max(40, iw - x - 12) + "px",
+        outline: "none", userSelect: "text"
+      });
+      styleOutline(el, color);
+      el.textContent = text || "Text";
+      // Keep real "\n" characters for Enter so line breaks survive baking.
+      el.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const nl = document.createTextNode("\n");
+        range.insertNode(nl);
+        range.setStartAfter(nl); range.setEndAfter(nl);
+        sel.removeAllRanges(); sel.addRange(range);
+      });
+      wrap.appendChild(el);
+
+      const del = handle({ top: "-10px", right: "-10px", cursor: "pointer" });
+      del.textContent = "✕";
+      const grab = handle({ top: "-10px", left: "-10px", cursor: "grab", fontSize: "11px" });
+      grab.textContent = "⠿"; grab.title = "Drag to move";
+      const resize = handle({ bottom: "-8px", right: "-8px", width: "14px", height: "14px", background: "#fff", border: "2px solid #5c8ef2", cursor: "nwse-resize" });
+      wrap.append(del, grab, resize);
+
+      const box = { wrap, el, del, grab, resize, x, y, color, size };
+      el.addEventListener("focus", () => selectBox(box));
+      del.addEventListener("pointerdown", (e) => e.stopPropagation());
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const i = boxes.indexOf(box);
+        if (i >= 0) boxes.splice(i, 1);
+        wrap.remove();
+        if (activeBox === box) activeBox = null;
+      });
+      grab.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        selectBox(box);
+        beginDrag(box, e.clientX, e.clientY);
+      });
+      resize.addEventListener("pointerdown", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        selectBox(box);
+        const sy = e.clientY, sx = e.clientX, s0 = box.size;
+        const move = (ev) => {
+          box.size = clamp(Math.round(s0 + ((ev.clientX - sx) + (ev.clientY - sy)) / 2), 8, 200);
+          el.style.fontSize = box.size + "px";
+          el.style.maxWidth = Math.max(40, iw - box.x - 12) + "px";
+          size = box.size;
+        };
+        const up = () => {
+          document.removeEventListener("pointermove", move);
+          document.removeEventListener("pointerup", up);
+        };
+        document.addEventListener("pointermove", move);
+        document.addEventListener("pointerup", up);
+      });
+      // Click on the text places the caret; moving past a few px drags the box.
+      wrap.addEventListener("pointerdown", (e) => {
+        e.stopPropagation();
+        if (e.target !== el) { e.preventDefault(); selectBox(box); beginDrag(box, e.clientX, e.clientY); return; }
+        const sx = e.clientX, sy = e.clientY;
+        const onMove = (ev) => {
+          if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+          document.removeEventListener("pointermove", onMove);
+          document.removeEventListener("pointerup", onUp);
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount && !sel.isCollapsed) sel.removeAllRanges();
+          selectBox(box);
+          beginDrag(box, sx, sy)(ev);
+        };
+        const onUp = () => {
+          document.removeEventListener("pointermove", onMove);
+          document.removeEventListener("pointerup", onUp);
+        };
+        document.addEventListener("pointermove", onMove);
+        document.addEventListener("pointerup", onUp);
+      });
+      overlay.appendChild(wrap);
+      boxes.push(box);
+      return box;
+    }
+    function focusAllText(box) {
+      requestAnimationFrame(() => {
+        box.el.focus();
+        const range = document.createRange();
+        range.selectNodeContents(box.el);
+        const sel = window.getSelection();
+        sel.removeAllRanges(); sel.addRange(range);
+      });
+    }
+
+    // Empty-space click: finish the current label, or drop a new one.
+    overlay.addEventListener("pointerdown", (e) => {
+      if (e.target !== overlay) return;
+      e.preventDefault();
+      if (activeBox) {
+        selectBox(null);
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        return;
+      }
+      const r = overlay.getBoundingClientRect();
+      const box = makeBox(clamp(e.clientX - r.left, 0, Math.max(0, iw - 20)), clamp(e.clientY - r.top, 0, Math.max(0, ih - 20)));
+      selectBox(box);
+      focusAllText(box);
+    });
+
+    // Toolbar: colors + Cancel / Apply, floating just under the photo.
+    const toolbar = document.createElement("div");
+    Object.assign(toolbar.style, {
+      position: "fixed", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap",
+      padding: "6px 8px", borderRadius: "10px", zIndex: String(Z + 1),
+      background: "var(--paper-bg, #fff)", border: "1px solid var(--paper-border, #b7b7b7)",
+      boxShadow: "0 2px 10px rgba(0,0,0,.3)", maxWidth: "calc(100vw - 16px)"
+    });
+    toolbar.addEventListener("mousedown", (e) => e.preventDefault()); // keep caret in the label
+    NOTE_INLINE_TEXT_COLORS.forEach(c => {
+      const sw = document.createElement("button");
+      sw.type = "button"; sw.title = c;
+      Object.assign(sw.style, { width: "20px", height: "20px", borderRadius: "50%", background: c, padding: "0", cursor: "pointer" });
+      sw.addEventListener("click", () => {
+        color = c;
+        if (activeBox) { activeBox.color = c; activeBox.el.style.color = c; styleOutline(activeBox.el, c); }
+        syncSwatches();
+      });
+      toolbar.appendChild(sw);
+      swatches.push(sw);
+    });
+    syncSwatches();
+    const hint = document.createElement("span");
+    hint.textContent = "Click photo to add more · drag ⠿ to move · corner dot resizes";
+    Object.assign(hint.style, { fontSize: "12px", opacity: "0.75" });
+    toolbar.appendChild(hint);
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button"; cancelBtn.className = "btn-ghost"; cancelBtn.textContent = "Cancel";
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button"; applyBtn.className = "btn-primary"; applyBtn.textContent = "Apply text";
+    toolbar.append(cancelBtn, applyBtn);
+    document.body.appendChild(toolbar);
+
+    function placeToolbar() {
+      const tb = toolbar.getBoundingClientRect();
+      let top = rect.bottom + 8;
+      if (top + tb.height > window.innerHeight - 8) top = Math.max(8, rect.top - tb.height - 8);
+      if (top + tb.height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - tb.height - 8);
+      toolbar.style.top = top + "px";
+      toolbar.style.left = clamp(rect.left, 8, Math.max(8, window.innerWidth - tb.width - 8)) + "px";
+    }
+
+    // Follow the photo if the note scrolls or the window/photo is resized.
+    function relayout() {
+      if (!img.isConnected) { cleanup(); return; }
+      rect = img.getBoundingClientRect();
+      if (Math.abs(rect.width - iw) > 1) {
+        const k = rect.width / iw;
+        boxes.forEach(b => {
+          b.x *= k; b.y *= k; b.size = Math.max(6, b.size * k);
+          Object.assign(b.wrap.style, { left: b.x + "px", top: b.y + "px" });
+          b.el.style.fontSize = b.size + "px";
+        });
+        size *= k;
+        iw = rect.width; ih = rect.height;
+      }
+      Object.assign(overlay.style, { left: rect.left + "px", top: rect.top + "px", width: iw + "px", height: ih + "px" });
+      placeToolbar();
+    }
+    window.addEventListener("scroll", relayout, true);
+    window.addEventListener("resize", relayout);
+
+    function onOutsidePointerDown(e) {
+      if (overlay.contains(e.target) || toolbar.contains(e.target)) return;
+      applyText(); // clicking away applies, like the photo viewer
+    }
+    function onKey(e) {
+      if (e.key !== "Escape") return;
+      e.preventDefault(); e.stopPropagation();
+      cleanup();
+    }
+    document.addEventListener("pointerdown", onOutsidePointerDown, true);
+    window.addEventListener("keydown", onKey, true);
+
+    function cleanup() {
+      window.removeEventListener("scroll", relayout, true);
+      window.removeEventListener("resize", relayout);
+      document.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      toolbar.remove();
+      noteInlineTextCleanup = null;
+    }
+    noteInlineTextCleanup = cleanup;
+    cancelBtn.addEventListener("click", cleanup);
+
+    async function applyText() {
+      const withText = boxes.filter(b => b.el.textContent.trim().length > 0);
+      if (!withText.length || !img.isConnected) { cleanup(); return; }
+      // Draw while the overlay is still laid out (line wrapping is read from it).
+      const scaleX = img.naturalWidth / iw, scaleY = img.naturalHeight / ih;
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      withText.forEach(b => {
+        const fontPx = Math.round(b.size * scaleY);
+        ctx.font = `700 ${fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.textBaseline = "top";
+        ctx.lineJoin = "round";
+        ctx.fillStyle = b.color;
+        ctx.strokeStyle = outlineFor(b.color);
+        ctx.lineWidth = fontPx * 0.06;
+        const lineHeight = fontPx * 1.15;
+        getVisualLines(b.el).forEach((line, i) => {
+          if (!line) return;
+          const lx = b.x * scaleX + 6 * scaleX;
+          const ly = b.y * scaleY + 4 * scaleY + i * lineHeight;
+          ctx.strokeText(line, lx, ly);
+          ctx.fillText(line, lx, ly);
+        });
+      });
+      cleanup();
+
+      let mime = "image/jpeg";
+      try {
+        const blob = await (await fetch(img.src)).blob();
+        if (blob.type === "image/png") mime = "image/png";
+      } catch (e) {}
+      if (!img.isConnected) return;
+      const outUrl = encodePhotoCanvas(canvas, mime, canvas.width * canvas.height, 1.0);
+      notePushUndo();
+      const newId = addPhotoRecord(outUrl, { noDedupe: true });
+      img.dataset.photoId = newId;
+      img.src = photoUrl(newId);
+      delete img.dataset.photoGrid; // freeform text invalidates any tile geometry
+      // The previous photo record is intentionally kept so Undo can bring it back.
+      commitNotesToNode();
+      scheduleNoteAutosave();
+    }
+    applyBtn.addEventListener("click", applyText);
+
+    // Start with one label already placed and selected, ready to type.
+    const first = makeBox(clamp(iw / 2 - 40, 0, Math.max(0, iw - 80)), clamp(ih / 2 - size / 2, 0, Math.max(0, ih - size)));
+    selectBox(first);
+    focusAllText(first);
+    placeToolbar();
+  }
 
   // Clicking directly on a recognized URL opens it in a new tab. This is
   // handled explicitly because links inside a contenteditable normally put
@@ -35586,7 +35942,7 @@ function closeSubtaskFocusMode() {
   });
   brainstormTextarea.addEventListener("mouseout", (e) => {
     if (e.target && e.target.tagName === "IMG" &&
-        !noteImageShrinkBtn.contains(e.relatedTarget) && !noteImageGrowBtn.contains(e.relatedTarget)) {
+        !noteImageShrinkBtn.contains(e.relatedTarget) && !noteImageGrowBtn.contains(e.relatedTarget) && !noteImageTextBtn.contains(e.relatedTarget)) {
       scheduleHideNoteImageShrinkBtn();
     }
   });
