@@ -26681,7 +26681,11 @@
     const img = document.createElement("img");
     img.dataset.photoId = id;
     img.src = photoUrl(id);
-    img.style.width = `${NOTE_IMG_DEFAULT_INSERT_WIDTH}px`;
+    // New photos start fitted to the note's full width (same as pressing
+    // "+"), not minimized. Percent width also follows a resized note window,
+    // and the "−" button can still shrink it afterwards.
+    img.style.width = "100%";
+    img.style.maxWidth = "100%";
     img.style.height = "auto";
     return img;
   }
