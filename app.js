@@ -26981,7 +26981,7 @@
   const noteImageShrinkBtn = document.createElement("button");
   noteImageShrinkBtn.type = "button";
   noteImageShrinkBtn.className = "note-img-shrink-btn hidden";
-  noteImageShrinkBtn.title = "Make this photo smaller";
+  noteImageShrinkBtn.title = "Make this photo smaller (fit width → medium → small)";
   noteImageShrinkBtn.setAttribute("aria-label", "Make this photo smaller");
   noteImageShrinkBtn.textContent = "−";
   document.body.appendChild(noteImageShrinkBtn);
@@ -26989,8 +26989,8 @@
   const noteImageGrowBtn = document.createElement("button");
   noteImageGrowBtn.type = "button";
   noteImageGrowBtn.className = "note-img-shrink-btn note-img-grow-btn hidden";
-  noteImageGrowBtn.title = "Fit photo to note width";
-  noteImageGrowBtn.setAttribute("aria-label", "Fit photo to note width");
+  noteImageGrowBtn.title = "Make this photo bigger (small → medium → fit width)";
+  noteImageGrowBtn.setAttribute("aria-label", "Make this photo bigger");
   noteImageGrowBtn.textContent = "+";
   document.body.appendChild(noteImageGrowBtn);
 
@@ -27079,30 +27079,49 @@
   noteImageTextBtn.addEventListener("mouseleave", scheduleHideNoteImageShrinkBtn);
   noteImageShrinkBtn.addEventListener("mouseleave", scheduleHideNoteImageShrinkBtn);
   noteImageGrowBtn.addEventListener("mouseleave", scheduleHideNoteImageShrinkBtn);
-  const NOTE_IMG_MIN_WIDTH = 80;
+  // Three photo sizes: small (thumbnail) / medium (half the note width) /
+  // fit (full note width). "−" and "+" step down/up through them from
+  // wherever the photo currently is (even after a manual drag-resize).
+  const NOTE_IMG_SMALL_WIDTH = 84;
+  const NOTE_IMG_MEDIUM_RATIO = 0.5;
+  function noteImgAvailableWidth(img) {
+    const p = img.parentElement;
+    return (p && p.clientWidth) || img.offsetWidth || 1;
+  }
+  function noteImgSetSize(img, css) {
+    img.style.width = css;
+    img.style.maxWidth = "100%";
+    img.style.height = "auto";
+  }
   noteImageShrinkBtn.addEventListener("click", (e) => {
     e.preventDefault();
     const img = noteImageShrinkTarget;
     if (!img) return;
-    const NOTE_IMG_SHRINK_FACTOR = 0.2;
     noteImageShrinkHost.pushUndo();
-    const w = Math.max(NOTE_IMG_MIN_WIDTH, Math.round(img.offsetWidth * NOTE_IMG_SHRINK_FACTOR));
-    img.style.width = `${w}px`;
-    img.style.height = "auto";
+    const mediumW = noteImgAvailableWidth(img) * NOTE_IMG_MEDIUM_RATIO;
+    // Above medium → medium; at/below medium → small.
+    if (img.offsetWidth > mediumW + 2 && mediumW > NOTE_IMG_SMALL_WIDTH + 2) {
+      noteImgSetSize(img, `${NOTE_IMG_MEDIUM_RATIO * 100}%`);
+    } else {
+      noteImgSetSize(img, `${NOTE_IMG_SMALL_WIDTH}px`);
+    }
     positionNoteImageShrinkBtn(img);
     noteImageShrinkHost.save();
   });
-  // v684: + means fill the entire available note width in a single click,
-  // not multiply by 5. Percent width also tracks a resized note window.
-  // Height remains automatic to avoid blank bars around wide screenshots.
+  // + steps small → medium → fit. Percent widths also track a resized
+  // note window; height stays automatic to avoid blank bars.
   noteImageGrowBtn.addEventListener("click", (e) => {
     e.preventDefault();
     const img = noteImageShrinkTarget;
     if (!img) return;
     noteImageShrinkHost.pushUndo();
-    img.style.width = "100%";
-    img.style.maxWidth = "100%";
-    img.style.height = "auto";
+    const mediumW = noteImgAvailableWidth(img) * NOTE_IMG_MEDIUM_RATIO;
+    // Below medium → medium; at/above medium → fit to full width.
+    if (img.offsetWidth < mediumW - 2 && mediumW > NOTE_IMG_SMALL_WIDTH + 2) {
+      noteImgSetSize(img, `${NOTE_IMG_MEDIUM_RATIO * 100}%`);
+    } else {
+      noteImgSetSize(img, "100%");
+    }
     positionNoteImageShrinkBtn(img);
     noteImageShrinkHost.save();
   });
