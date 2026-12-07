@@ -2086,8 +2086,12 @@ document.getElementById("btn-refresh-app")?.addEventListener("click", () => loca
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = 0;
   };
+  // Only touch devices (phones/tablets) collapse the row; on PC with a
+  // mouse it stays fully visible and its buttons work on the first click.
+  const touchMQ = window.matchMedia('(hover:none) and (pointer:coarse)');
   const hide = () => {
     cancelTimer();
+    if (!touchMQ.matches) { card.classList.remove('phone-note-nav-collapsed'); return; }
     card.classList.add('phone-note-nav-collapsed');
   };
   const arm = () => {

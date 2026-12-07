@@ -7460,17 +7460,21 @@ kbd{
 }
 
 
-/* v464: identical top-row visibility on mouse and touch devices. */
-#note-modal .note-modal-card.phone-note-nav-collapsed .note-nav-row
-.note-nav-btn:not(#note-nav-back){
-  display:none!important;
-}
-#note-modal .note-nav-row .note-nav-gap{
-  min-height:34px;
-  cursor:pointer;
-}
-#note-modal .note-modal-card.phone-note-nav-collapsed .note-nav-row{
-  margin-bottom:6px;
+/* Note editor top row: on PC (mouse as the main input) it is always
+   visible. Only touch devices (phones/tablets) collapse it to just "Back"
+   and tap-to-reveal. */
+@media (hover:none) and (pointer:coarse){
+  #note-modal .note-modal-card.phone-note-nav-collapsed .note-nav-row
+  .note-nav-btn:not(#note-nav-back){
+    display:none!important;
+  }
+  #note-modal .note-nav-row .note-nav-gap{
+    min-height:34px;
+    cursor:pointer;
+  }
+  #note-modal .note-modal-card.phone-note-nav-collapsed .note-nav-row{
+    margin-bottom:6px;
+  }
 }
 
 
