@@ -26727,10 +26727,10 @@
     const img = document.createElement("img");
     img.dataset.photoId = id;
     img.src = photoUrl(id);
-    // New photos start fitted to the note's full width (same as pressing
-    // "+"), not minimized. Percent width also follows a resized note window,
-    // and the "−" button can still shrink it afterwards.
-    img.style.width = "100%";
+    // v814: new photos start at medium size (half the note width, same as
+    // the "+" / "−" buttons' medium step), not full width. Percent width also
+    // follows a resized note window; "+" still grows it to full width.
+    img.style.width = "50%";
     img.style.maxWidth = "100%";
     img.style.height = "auto";
     return img;
