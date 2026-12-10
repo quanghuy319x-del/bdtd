@@ -32854,6 +32854,21 @@ function closeSubtaskFocusMode() {
     }
   }
 
+  // v811: console helper. __branchlineClearCalendarRetained("2026-12-08") clears
+  // the retained (ghost) icons for that date; with no argument it clears them
+  // for every date. Icons that still exist in real Calendar cells come back
+  // automatically, so only leftovers disappear.
+  window.__branchlineClearCalendarRetained = function (iso) {
+    if (!state.current) return "no map open";
+    pushUndo();
+    const store = calendarRetainedStore();
+    if (iso) delete store[iso];
+    else state.current.calendarRetained = {};
+    try { renderCalendar(); } catch (_) {}
+    persist();
+    return iso ? "cleared " + iso : "cleared all";
+  };
+
   function allCalendarDateHosts() {
     const liveByDate = {};
     if (!state.current) return liveByDate;
@@ -32907,7 +32922,7 @@ function closeSubtaskFocusMode() {
     return byDate;
   }
 
-  function appendRetainedOnlyIcons(strip, retainedHost, liveHost) {
+  function appendRetainedOnlyIcons(strip, retainedHost, liveHost, iso, sourceKey) {
     const retainedIcons = calendarHostIcons(retainedHost || {});
     const liveIcons = calendarHostIcons(liveHost || {});
     const remaining = new Map();
@@ -32918,33 +32933,91 @@ function closeSubtaskFocusMode() {
       const ghost = document.createElement("span");
       ghost.className = "node-table-cell-icon calendar-retained-icon";
       ghost.textContent = i.text;
-      ghost.title = (i.title || "Retained Calendar item") + " — retained in Calendar";
+      ghost.title = (i.title || "Retained Calendar item") + " — retained in Calendar (click to remove)";
+      // v809: click / right-click a retained icon to remove it from Calendar history.
+      if (iso && sourceKey) {
+        const openRemove = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const cx = e.clientX, cy = e.clientY;
+          resetContextMenu();
+          const row = document.createElement("div");
+          row.className = "ctx-item";
+          const lab = document.createElement("span");
+          lab.className = "ctx-item-label";
+          lab.textContent = "Remove from Calendar history";
+          row.appendChild(lab);
+          row.addEventListener("click", () => {
+            closeContextMenu();
+            removeRetainedCalendarItem(iso, sourceKey, i.kind, i.id);
+          });
+          ctxMenu.appendChild(row);
+          positionContextMenu(cx, cy);
+        };
+        ghost.addEventListener("click", openRemove);
+        ghost.addEventListener("contextmenu", openRemove);
+        ghost.addEventListener("mousedown", (e) => e.stopPropagation());
+        ghost.addEventListener("pointerdown", (e) => e.stopPropagation());
+      }
       strip.appendChild(ghost);
     });
+  }
+
+  function removeRetainedCalendarItem(iso, sourceKey, kind, id) {
+    if (!state.current) return;
+    const retained = calendarRetainedStore();
+    const entry = retained[iso] && retained[iso][sourceKey];
+    if (!entry || !entry.host) return;
+    const h = entry.host;
+    pushUndo();
+    if (kind === "photo") { h.images = []; h.image = null; }
+    else if (kind === "note") {
+      if (Array.isArray(h.notes)) h.notes = h.notes.filter(n => !(n && n.id === id));
+      h.note = "";
+    }
+    else if (kind === "brainstorm") {
+      if (Array.isArray(h.notes)) h.notes = h.notes.filter(n => !isBrainstormNote(n));
+      h.brainstorm = null;
+    }
+    else if (kind === "url") {
+      if (Array.isArray(h.urls)) h.urls = h.urls.filter(u => {
+        const raw = typeof u === "string" ? u : ((u && (u.url || u.href)) || "");
+        return raw !== id;
+      });
+      h.url = null;
+    }
+    else if (kind === "timer") h.timePlayedSec = 0;
+    else if (kind === "affirmation") h.affirmation = null;
+    if (!cellAttachHasAny(h)) {
+      delete retained[iso][sourceKey];
+      if (!Object.keys(retained[iso]).length) delete retained[iso];
+    }
+    renderCalendar();
+    persist();
   }
 
   function calendarHostIcons(host) {
     const icons = [];
     const photos = getNodeImageIds(host).length;
-    if (photos) icons.push({ text: "🖼", title: `${photos} photo${photos === 1 ? "" : "s"}` });
+    if (photos) icons.push({ kind: "photo", text: "🖼", title: `${photos} photo${photos === 1 ? "" : "s"}` });
     const notes = getNodeNotes(host);
     notes.filter(n => !isBrainstormNote(n)).forEach(n => {
       if (!noteCountsAsContent(n, null)) return;
-      icons.push({ text: isDRCNote(n) ? "📋" : (isPlanNote(n) ? "☑" : "📝"), title: n.title || notePreviewText(n) });
+      icons.push({ kind: "note", id: n.id, text: isDRCNote(n) ? "📋" : (isPlanNote(n) ? "☑" : "📝"), title: n.title || notePreviewText(n) });
     });
     getNodeUrls(host).forEach(u => {
       const raw = typeof u === "string" ? u : ((u && (u.url || u.href)) || "");
       const isYoutube = /(?:youtube\.com|youtu\.be)/i.test(raw);
-      icons.push({ text: isYoutube ? "▶" : "🔗", title: getLinkTitle(host, u) || raw });
+      icons.push({ kind: "url", id: raw, text: isYoutube ? "▶" : "🔗", title: getLinkTitle(host, u) || raw });
     });
     // Summary Calendar and retained snapshots follow the same rule
     // as the underlying Calendar Child: empty brainstorms have no icon.
     if (calendarBrainstormHasContent(host))
-      icons.push({ text: "🧠", title: "Brainstorm" });
+      icons.push({ kind: "brainstorm", text: "🧠", title: "Brainstorm" });
     const played = getNodeTimePlayed(host);
-    if (played) icons.push({ text: "⏱", title: formatTimePlayed(played) });
+    if (played) icons.push({ kind: "timer", text: "⏱", title: formatTimePlayed(played) });
     const wins = nodeAffirmationWins(host);
-    if (wins) icons.push({ text: "✓", title: `Affirmation ×${wins}` });
+    if (wins) icons.push({ kind: "affirmation", text: "✓", title: `Affirmation ×${wins}` });
     return icons;
   }
 
@@ -33327,9 +33400,9 @@ function closeSubtaskFocusMode() {
             Array.from(realStrip.children).forEach(icon => {
               if (!icon.classList.contains("node-table-cell-add")) summaryStrip.appendChild(icon);
             });
-            appendRetainedOnlyIcons(summaryStrip, ref.retainedHost || ref.host, liveHost);
+            appendRetainedOnlyIcons(summaryStrip, ref.retainedHost || ref.host, liveHost, iso, ref.sourceKey);
           } else {
-            appendRetainedOnlyIcons(summaryStrip, ref.host, {});
+            appendRetainedOnlyIcons(summaryStrip, ref.host, {}, iso, ref.sourceKey);
           }
         });
         cell.appendChild(summaryStrip);
