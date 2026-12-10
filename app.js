@@ -2034,6 +2034,18 @@
     // every future Drive save. They remain preserved under the original node/
     // note plus this explicit recovery list, so a later backup/recovery tool
     // can still put bytes back under the same id.
+    // v813: photos (and photos inside notes) sitting in the Bin stay referenced
+    // so their bytes are never swept or deleted until the Bin is emptied.
+    if (root && Array.isArray(root.trashBin)) {
+      const binHost = { notes: [] };
+      root.trashBin.forEach((e) => {
+        if (!e) return;
+        if (e.kind === "photo" && e.photoId) ids.add(e.photoId);
+        else if (e.kind === "note" && e.note) binHost.notes.push(e.note);
+      });
+      addNoteOwnerPhotoIds(binHost, ids);
+    }
+
     const quarantined = Array.isArray(root && root._missingPhotoIds)
       ? root._missingPhotoIds
       : [];
@@ -14341,7 +14353,7 @@
         const removedCellIds = getCellPhotoIds(a).slice();
         a.images = null;
         a.image = null;
-        removedCellIds.forEach(id => { if (!String(id).startsWith("data:")) deletePhotoRecord(id); });
+        removedCellIds.forEach(id => { if (!String(id).startsWith("data:")) binPhotoDelete(id, { nodeId: node.id, r, c }); });
         renderAll();
         persist();
       }, { danger: true });
@@ -14351,6 +14363,7 @@
     if (cellHasNotes(a)) {
       addItem("🗑️ Remove all notes", () => {
         pushUndo();
+        getCellNotes(a).forEach(n => binAddNote(n, { nodeId: node.id, r, c }));
         a.note = null;
         a.notes = null;
         a.brainstorm = null;
@@ -14718,6 +14731,24 @@
           lab.textContent = t || `${label} ${idx + 1}`;
           row.title = m.title || "";
           row.appendChild(lab);
+          // v812: retained (ghost) items get an × to delete them from Calendar history.
+          if (typeof m._removeRetained === "function") {
+            const x = document.createElement("span");
+            x.textContent = "×";
+            x.title = "Remove from Calendar history";
+            x.style.cssText = "margin-left:auto;padding:0 6px;font-weight:700;cursor:pointer;opacity:.7";
+            x.addEventListener("mouseenter", () => { x.style.opacity = "1"; });
+            x.addEventListener("mouseleave", () => { x.style.opacity = ".7"; });
+            x.addEventListener("click", (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              closeContextMenu();
+              m._removeRetained();
+            });
+            row.style.display = "flex";
+            row.style.alignItems = "center";
+            row.appendChild(x);
+          }
           row.addEventListener("click", () => {
             closeContextMenu();
             m.dispatchEvent(new MouseEvent("click", { bubbles: false, cancelable: true, clientX: cx, clientY: cy }));
@@ -14791,7 +14822,7 @@
             ids.splice(i, 1);
             a.images = ids;
             a.image = null;
-            if (!String(removedId).startsWith("data:")) deletePhotoRecord(removedId);
+            if (!String(removedId).startsWith("data:")) binPhotoDelete(removedId, { nodeId: node.id, r, c });
             renderAll();
             persist();
           });
@@ -17643,8 +17674,9 @@
       contentItems.push([getNodeImageIds(node).length > 1 ? "👁️ View photos…" : "👁️ View photo…", () => openPhotoModal(node.id, 0)]);
       contentItems.push(["🗑️ Remove all photos", () => {
         pushUndo();
-        getNodeImageIds(node).forEach(deletePhotoRecord);
+        const removedNodeIds = getNodeImageIds(node).slice();
         node.images = []; node.image = null; node.photoTags = {}; node.photoNotes = {}; node.photoComments = {};
+        removedNodeIds.forEach(id => binPhotoDelete(id, { nodeId: node.id }));
         renderAll(); persist();
       }]);
     }
@@ -22079,7 +22111,7 @@
     setPhotoComment(node, deletedId, null);
     setPhotoFavorite(node, deletedId, false);
     setPhotoTimestamp(node, deletedId, null);
-    deletePhotoRecord(deletedId);
+    binPhotoDelete(deletedId, { nodeId: photoModalState.nodeId, r: photoModalState.cellPos ? photoModalState.cellPos.r : null, c: photoModalState.cellPos ? photoModalState.cellPos.c : null });
     // Keep the tag group's item list in sync so prev/next doesn't try to
     // step onto the photo we just deleted.
     if (photoModalState.tagGroup) {
@@ -25308,8 +25340,15 @@
     const kind = active && active.kind === "brainstorm"
       ? "Brainstorm"
       : ((active && String(active.title || "").trim().toUpperCase() === "DRC") ? "DRC" : "Note");
-    if (!window.confirm(`Delete this ${kind}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete this ${kind}? It will be moved to the Bin.`)) return;
     captureActiveNote();
+    if (!noteEditingTaskId && !noteEditingPhotoId) {
+      binAddNote(noteWorkingList[noteActiveIndex], {
+        nodeId: noteEditingId,
+        r: noteEditingCellPos ? noteEditingCellPos.r : null,
+        c: noteEditingCellPos ? noteEditingCellPos.c : null
+      });
+    }
     if (noteWorkingList.length <= 1) {
       noteWorkingList[0].title = "";
       noteWorkingList[0].html = "";
@@ -32936,6 +32975,7 @@ function closeSubtaskFocusMode() {
       ghost.title = (i.title || "Retained Calendar item") + " — retained in Calendar (click to remove)";
       // v809: click / right-click a retained icon to remove it from Calendar history.
       if (iso && sourceKey) {
+        ghost._removeRetained = () => removeRetainedCalendarItem(iso, sourceKey, i.kind, i.id);
         const openRemove = (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -36719,6 +36759,203 @@ function closeSubtaskFocusMode() {
   document.addEventListener("keydown", (e) => {
     if (trashModal.classList.contains("hidden")) return;
     if (e.key === "Escape") closeTrashModal();
+  });
+
+  /* ---------------- bin (v813) ----------------
+     Deleted notes and photos are kept in root.trashBin so a mistaken delete
+     can be restored. Photos in the Bin count as referenced (see
+     collectReferencedPhotoIds) so their bytes are kept until the Bin is
+     emptied or the entry is deleted forever. */
+  function binList(create) {
+    const root = state.current && state.current.root;
+    if (!root) return [];
+    if (!Array.isArray(root.trashBin)) {
+      if (!create) return [];
+      root.trashBin = [];
+    }
+    return root.trashBin;
+  }
+  function binCtx(ctx) {
+    return {
+      nodeId: (ctx && ctx.nodeId) || null,
+      r: ctx && ctx.r != null ? ctx.r : null,
+      c: ctx && ctx.c != null ? ctx.c : null
+    };
+  }
+  function binAddNote(note, ctx) {
+    if (!note || !state.current) return;
+    const hasContent = String(note.html || "").replace(/<[^>]*>/g, "").trim() ||
+      String(note.title || "").trim() || /<img/i.test(note.html || "");
+    if (!hasContent) return;
+    binList(true).push(Object.assign({
+      id: uid(), kind: "note", deletedAt: Date.now(),
+      note: JSON.parse(JSON.stringify(note))
+    }, binCtx(ctx)));
+  }
+  function binAddPhoto(id, ctx) {
+    if (!id || String(id).startsWith("data:") || !state.current) return false;
+    if (photoIsReferenced(id)) return false; // still used elsewhere (shared id)
+    binList(true).push(Object.assign({
+      id: uid(), kind: "photo", deletedAt: Date.now(), photoId: id
+    }, binCtx(ctx)));
+    return true;
+  }
+  // Call AFTER the photo reference has been removed from its owner.
+  function binPhotoDelete(id, ctx) {
+    binAddPhoto(id, ctx);
+    deletePhotoRecord(id); // no-op while the Bin references the id
+  }
+  function binHostFor(e) {
+    const node = e.nodeId ? findNode(e.nodeId) : null;
+    if (node) {
+      if (e.r != null && e.c != null) {
+        const a = getCellAttach(node, e.r, e.c);
+        if (a) return { host: a, node };
+      }
+      return { host: node, node };
+    }
+    const sel = state.selectedId ? findNode(state.selectedId) : null;
+    const n = sel || state.current.root;
+    return { host: n, node: n, fallback: true };
+  }
+  function binRestore(entryId) {
+    const list = binList(false);
+    const idx = list.findIndex(x => x && x.id === entryId);
+    if (idx < 0) return;
+    const e = list[idx];
+    const { host, node, fallback } = binHostFor(e);
+    if (!host) return;
+    if (e.kind === "note") {
+      const dst = getNodeNotes(host).slice();
+      const n = e.note;
+      if (isDRCNote(n) && dst.some(isDRCNote)) { alert("That place already has a DRC note."); return; }
+      if (isBrainstormNote(n) && (dst.some(isBrainstormNote) || hasBrainstormContent(host))) { alert("That place already has a Brainstorm."); return; }
+      pushUndo();
+      host.notes = dst.concat([n]);
+      host.note = "";
+      if (isBrainstormNote(n)) syncBrainstormMirrorFromNotes(host);
+    } else if (e.kind === "photo") {
+      pushUndo();
+      host.images = getNodeImageIds(host).concat([e.photoId]);
+      host.image = null;
+    } else return;
+    list.splice(idx, 1);
+    renderAll();
+    persist();
+    renderBinModal();
+    if (fallback) alert("The original location no longer exists, so it was restored to the selected (or root) node: " + (node.text || "(untitled)"));
+  }
+  function binDeleteForever(entryId) {
+    const list = binList(false);
+    const idx = list.findIndex(x => x && x.id === entryId);
+    if (idx < 0) return;
+    const e = list[idx];
+    list.splice(idx, 1);
+    if (e.kind === "photo") deletePhotoRecord(e.photoId);
+    persist();
+    renderBinModal();
+  }
+  function binEmpty() {
+    const list = binList(false);
+    if (!list.length) return;
+    if (!window.confirm("Delete everything in the Bin forever? This cannot be undone.")) return;
+    const photos = list.filter(e => e && e.kind === "photo").map(e => e.photoId);
+    list.length = 0;
+    photos.forEach(deletePhotoRecord);
+    persist();
+    renderBinModal();
+  }
+
+  const binModal = document.createElement("div");
+  binModal.id = "bin-modal";
+  binModal.className = "modal hidden";
+  binModal.innerHTML =
+    '<div class="modal-card trash-modal-card">' +
+    '<h2>Bin</h2>' +
+    '<p class="trash-hint">Deleted notes and photos from this map land here. Restore one to where it came from, or delete it forever.</p>' +
+    '<ul id="bin-list" class="trash-list"></ul>' +
+    '<div class="trash-modal-actions">' +
+    '<button id="bin-empty-btn" class="btn-ghost danger">Empty bin</button>' +
+    '<button id="bin-close" class="btn-primary">Done</button>' +
+    '</div></div>';
+  document.body.appendChild(binModal);
+  const binListEl = binModal.querySelector("#bin-list");
+
+  function renderBinModal() {
+    binListEl.innerHTML = "";
+    const list = binList(false).slice().sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+    const emptyBtn = binModal.querySelector("#bin-empty-btn");
+    if (!list.length) {
+      const li = document.createElement("li");
+      li.className = "trash-empty";
+      li.textContent = "Bin is empty.";
+      binListEl.appendChild(li);
+      emptyBtn.disabled = true;
+      return;
+    }
+    emptyBtn.disabled = false;
+    list.forEach((e) => {
+      const li = document.createElement("li");
+      li.className = "trash-row";
+      const text = document.createElement("div");
+      text.className = "trash-row-text";
+      const name = document.createElement("span");
+      name.className = "trash-row-name";
+      if (e.kind === "photo") {
+        const url = photoUrl(e.photoId);
+        if (url) {
+          const img = document.createElement("img");
+          img.src = url;
+          img.alt = "Photo";
+          img.style.cssText = "height:44px;max-width:80px;object-fit:cover;border-radius:4px;margin-right:8px;vertical-align:middle";
+          name.appendChild(img);
+          name.appendChild(document.createTextNode("Photo"));
+        } else name.textContent = "🖼 Photo";
+      } else {
+        name.textContent = "📝 " + notePreviewText(e.note || {});
+      }
+      const meta = document.createElement("span");
+      meta.className = "trash-row-meta";
+      const node = e.nodeId ? findNode(e.nodeId) : null;
+      const rel = relTime(e.deletedAt);
+      meta.textContent = (rel === "now" ? "Deleted just now" : `Deleted ${rel} ago`) +
+        (node ? " · " + ((node.text || "(untitled)").slice(0, 40)) : "");
+      text.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "trash-row-actions";
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "trash-row-restore";
+      restoreBtn.textContent = "Restore";
+      restoreBtn.addEventListener("click", () => binRestore(e.id));
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "trash-row-delete";
+      delBtn.textContent = "Delete forever";
+      delBtn.addEventListener("click", () => binDeleteForever(e.id));
+      actions.append(restoreBtn, delBtn);
+      li.append(text, actions);
+      binListEl.appendChild(li);
+    });
+  }
+  function openBinModal() { renderBinModal(); zoomModalOpen(binModal); }
+  function closeBinModal() { zoomModalClose(binModal); }
+  {
+    const binBtn = document.createElement("button");
+    binBtn.id = "btn-bin";
+    binBtn.className = "btn-ghost";
+    binBtn.title = "Deleted notes and photos";
+    binBtn.textContent = "🗑 Bin";
+    const tb = $("#btn-trash");
+    if (tb && tb.parentNode) tb.insertAdjacentElement("afterend", binBtn);
+    binBtn.addEventListener("click", openBinModal);
+  }
+  binModal.querySelector("#bin-close").addEventListener("click", closeBinModal);
+  binModal.querySelector("#bin-empty-btn").addEventListener("click", binEmpty);
+  binModal.addEventListener("click", (e) => { if (e.target === binModal) closeBinModal(); });
+  document.addEventListener("keydown", (e) => {
+    if (binModal.classList.contains("hidden")) return;
+    if (e.key === "Escape") closeBinModal();
   });
 
   /* ---------------- storage modal ---------------- */
