@@ -13436,6 +13436,11 @@
     if (!source || !target) return;
     const sourceTarget = { nodeId: sourceNodeId, r: sourceR, c: sourceC };
     const targetTarget = { nodeId: targetId, r: targetR, c: targetC };
+    // v809: a real MOVE out of a Calendar Child cell must also leave the
+    // Calendar's retained snapshot of that cell, otherwise the old cell keeps
+    // a dead "ghost" copy of the icon (shown next to the moved one, unclickable).
+    const beforeMoveSource = (!copy && hasSourceCell && sourceNode.table && sourceNode.table.calendar)
+      ? calendarClone(source) : null;
 
     if (type === "tasks") {
       const srcTasks = getNodeTasks(source);
@@ -13701,6 +13706,7 @@
     } else {
       return;
     }
+    if (beforeMoveSource) forgetMovedFromCalendarRetained(sourceNode, sourceR, sourceC, beforeMoveSource, source);
     markerDragState = null;
     clearMarkerDropHighlights();
     renderAll();
@@ -32799,6 +32805,53 @@ function closeSubtaskFocusMode() {
       }
       (node.children || []).forEach(walk);
     })(state.current.root);
+  }
+
+  // v809: after an icon is MOVED (not copied) out of a Calendar Child cell,
+  // drop exactly what left that cell from the cell's retained snapshot.
+  // Deletions elsewhere stay retained (the snapshot is otherwise additive);
+  // only items present before the move and gone after it are removed.
+  function forgetMovedFromCalendarRetained(node, r, c, before, after) {
+    const t = node && node.table;
+    if (!state.current || !t || !t.calendar || !before) return;
+    const year = Number(t.calendarYear), month = Number(t.calendarMonth);
+    if (!Number.isFinite(year) || !Number.isFinite(month)) return;
+    const start = Number.isFinite(Number(t.calendarStart))
+      ? Number(t.calendarStart)
+      : (new Date(year, month - 1, 1).getDay() + 6) % 7;
+    const d = new Date(year, month - 1, 1 + (r - 2) * 7 + c - start);
+    if (d.getFullYear() !== year || d.getMonth() + 1 !== month) return;
+    const iso = toISODate(d);
+    const sourceKey = node.id + ":" + r + ":" + c;
+    const retained = calendarRetainedStore();
+    const entry = retained[iso] && retained[iso][sourceKey];
+    if (!entry || !entry.host) return;
+    const rh = entry.host;
+    const keyOf = (x) => (x && typeof x === "object")
+      ? (x.id || x._id || x.photoId || JSON.stringify(x)) : x;
+    Object.keys(before).forEach((k) => {
+      const b = before[k], a = after ? after[k] : undefined, rv = rh[k];
+      if (rv == null) return;
+      if (Array.isArray(rv)) {
+        if (!Array.isArray(b)) return;
+        const kept = new Set((Array.isArray(a) ? a : []).map(keyOf));
+        const gone = new Set(b.map(keyOf).filter(x => !kept.has(x)));
+        if (gone.size) rh[k] = rv.filter(x => !gone.has(keyOf(x)));
+      } else if (typeof rv === "object") {
+        if (!b || typeof b !== "object") return;
+        if (a && typeof a === "object") {
+          Object.keys(b).forEach(key => { if (!(key in a)) delete rv[key]; });
+        } else {
+          rh[k] = Array.isArray(b) ? [] : null;
+        }
+      } else if (a == null || a === "" || a === 0 || a === false) {
+        rh[k] = (a == null) ? null : a;
+      }
+    });
+    if (!cellAttachHasAny(rh)) {
+      delete retained[iso][sourceKey];
+      if (!Object.keys(retained[iso]).length) delete retained[iso];
+    }
   }
 
   function allCalendarDateHosts() {
