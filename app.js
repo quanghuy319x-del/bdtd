@@ -19557,7 +19557,9 @@
   // callers pass 1.0 so cropping/annotating a photo doesn't add any
   // further compression loss on top of the edit itself.
   function encodePhotoCanvas(canvas, sourceType, pixelCount, quality) {
-    if (sourceType === "image/png") return canvas.toDataURL("image/png");
+    // quality >= 1 means "no further loss": use lossless PNG (WebP/JPEG at
+    // 1.0 still re-compress lossily).
+    if (sourceType === "image/png" || quality >= 1) return canvas.toDataURL("image/png");
     if (WEBP_SUPPORTED) return canvas.toDataURL("image/webp", quality);
     return canvas.toDataURL("image/jpeg", quality);
   }
@@ -21352,7 +21354,8 @@
   }
 
   // 5×5 stays under 3500×3500 pixels for better mobile stability.
-  const PHOTO_COMBINE_TILE_MAX_PX = 700;
+  // Quality over size: tiles keep the first photo's full native resolution.
+  const PHOTO_COMBINE_TILE_MAX_PX = 1e6;
   async function combineIntoCell(baseSrc, addSrc, cell, layout) {
     const [base, incoming] = await Promise.all([
       loadImageElement(baseSrc), loadImageElement(addSrc)
@@ -21380,7 +21383,7 @@
     th = Math.max(1, Math.floor(th * factor));
     const width = (bounds.maxC - bounds.minC + 1) * tw;
     const height = (bounds.maxR - bounds.minR + 1) * th;
-    if (width > 4096 || height > 4096 || width * height > 16000000) {
+    if (width > 16384 || height > 16384 || width * height > 120000000) {
       throw new Error("Combined image is too large for this device.");
     }
     const canvas = document.createElement("canvas");
@@ -21402,7 +21405,7 @@
     const h = Math.max(1, Math.round(incoming.naturalHeight * fit));
     ctx.drawImage(incoming, x + Math.round((tw - w) / 2),
       y + Math.round((th - h) / 2), w, h);
-    const url = encodePhotoCanvas(canvas, "image/jpeg", width * height, 0.96);
+    const url = encodePhotoCanvas(canvas, "image/png", width * height, 1.0); // lossless
     return { url, layout: { v: 2, grid: size, cells: allCells, tw, th } };
   }
 
