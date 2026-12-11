@@ -21381,6 +21381,14 @@
     const factor = Math.min(1, PHOTO_COMBINE_TILE_MAX_PX / Math.max(tw, th));
     tw = Math.max(1, Math.floor(tw * factor));
     th = Math.max(1, Math.floor(th * factor));
+    // If the new photo is bigger than the current tile, grow the tile so the
+    // new photo is drawn at its full native size (the older tiles get scaled
+    // up instead of the new one being squeezed down and looking blurry).
+    const grow = Math.max(1, incoming.naturalWidth / tw, incoming.naturalHeight / th);
+    if (grow > 1) {
+      tw = Math.ceil(tw * grow);
+      th = Math.ceil(th * grow);
+    }
     const width = (bounds.maxC - bounds.minC + 1) * tw;
     const height = (bounds.maxR - bounds.minR + 1) * th;
     if (width > 16384 || height > 16384 || width * height > 120000000) {
