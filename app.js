@@ -27202,7 +27202,9 @@
     const boxes = [];
     let activeBox = null;
     let color = NOTE_INLINE_TEXT_COLORS[0];
-    let size = clamp(Math.round(iw * 0.06), 14, 64);
+    // Also scale to the photo's height so wide/short photos don't get a
+    // label that is huge relative to the picture once baked in.
+    let size = clamp(Math.round(Math.min(iw * 0.06, ih * 0.14)), 8, 64);
     const swatches = [];
     function syncSwatches() {
       swatches.forEach((sw, i) => {
@@ -27264,6 +27266,23 @@
       });
       styleOutline(el, color);
       el.textContent = text || "Text";
+      // Paste as plain text only. Pasted rich text carries its own font,
+      // size and color, which the preview shows but baking ignores (it uses
+      // the label's size/color), so the applied result looked different.
+      el.addEventListener("paste", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const t = ((e.clipboardData && e.clipboardData.getData("text/plain")) || "").replace(/\r\n?/g, "\n");
+        if (!t) return;
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        range.deleteContents();
+        const tn = document.createTextNode(t);
+        range.insertNode(tn);
+        range.setStartAfter(tn); range.setEndAfter(tn);
+        sel.removeAllRanges(); sel.addRange(range);
+      });
       // Keep real "\n" characters for Enter so line breaks survive baking.
       el.addEventListener("keydown", (e) => {
         if (e.key !== "Enter") return;
